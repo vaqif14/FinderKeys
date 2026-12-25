@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <os/log.h>
+#import "FolderGlyph.h"
 
 static void sessionChanged(void), sessionReopen(void), sessionIgnore(NSWindow *w);
 static BOOL sessionCanReopen(void);
@@ -1576,6 +1577,10 @@ static void hSetImage(NSImageView *self, SEL _cmd, NSImage *image) {
         NSURL *u = urlOfNodeIn(cell);
         if (u && ![u.pathExtension isEqual:@"cannedSearch"]) {     // Recents and Shared have no icon of their own
             NSImage *icon = [[NSWorkspace.sharedWorkspace iconForFile:u.path] copy];
+            icon.size = NSMakeSize(20, 20);
+            image = icon;
+        } else if (!u && folderLikeness(image) > 0.9) {            // a folder on a server that is not connected has no path
+            NSImage *icon = [[NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder] copy];
             icon.size = NSMakeSize(20, 20);
             image = icon;
         }
