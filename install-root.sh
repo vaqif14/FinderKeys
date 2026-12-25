@@ -60,8 +60,10 @@ mkdir -p /Library/ScriptingAdditions /Library/PrivilegedHelperTools
 ditto "$STAGE/FinderKeys.osax" "$SYS"
 install -o root -g wheel -m 755 "$STAGE/loader" "$TOOL"
 install -o root -g wheel -m 644 "$STAGE/daemon.plist" "$PLIST"
-sudo -u "$NAME" rm -rf "$MINE/FinderKeys.osax" "$H/Applications/FinderKeys.app"
-sudo -u "$NAME" ditto build/FinderKeys.app "$H/Applications/FinderKeys.app"
+A="$H/Library/Application Support/FinderKeys"
+sudo -u "$NAME" rm -rf "$MINE/FinderKeys.osax" "$A/FinderKeys.app" "$H/Applications/FinderKeys.app"     # the last one: up to version 2.0
+sudo -u "$NAME" mkdir -p "$A"; sudo -u "$NAME" ditto build/FinderKeys.app "$A/FinderKeys.app"
+sed "s|HOME/|$H/|" local.finderkeys.plist | sudo -u "$NAME" tee "$AGENT" >/dev/null
 launchctl bootstrap system "$PLIST"
 START=$(date '+%Y-%m-%d %H:%M:%S')
 restart

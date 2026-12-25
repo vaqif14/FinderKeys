@@ -45,7 +45,7 @@ To go back, remove FinderKeys, delete the boot argument with `sudo nvram -d boot
 
 ## How it works
 - `Module/FinderKeys.m`: the features and the settings tab. Installed as `~/Library/ScriptingAdditions/FinderKeys.osax`.
-- `Sources/`: the agent that loads the module at login and whenever Finder starts. Installed as `~/Applications/FinderKeys.app`, started by `~/Library/LaunchAgents/local.finderkeys.plist`. It stops loading after Finder ends three times within 20 seconds of a load.
+- `Sources/`: the agent that loads the module at login and whenever Finder starts. Installed as `~/Library/Application Support/FinderKeys/FinderKeys.app`, started by `~/Library/LaunchAgents/local.finderkeys.plist`. It stops loading after Finder ends three times within 20 seconds of a load.
 - `Loader/`: optional root service, installed by `install-root.sh`. The agent calls it over XPC, launchd starts it on demand and it ends after 30 idle seconds. It takes no parameters and only sends Finder the load event. It refuses other users, a module that anyone but root can change, and any addition in `~/Library/ScriptingAdditions`. With it the module lives in `/Library/ScriptingAdditions`, owned by root.
 - Tabs: each tab is one of Finder's own window tabs. The window gets AppKit's "expanded" toolbar style, which puts the window buttons in a row above the toolbar, and the tab strip is a view in that row. So it is part of the window when that is minimised, zoomed or moved. Apple's tab bar is hidden, except in full screen, where it is used instead of the strip. Opening, closing and moving tabs slides them for 0.18 s (not with Reduce Motion).
 - A new tab shows at once and slides in by Core Animation, because Finder is blocked for about half a second while it builds the window.
