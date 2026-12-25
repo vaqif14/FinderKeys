@@ -1,0 +1,63 @@
+#!/bin/sh
+# Run with sudo after ./install.sh or ./build.sh. Installs the root service that loads the module without a password
+# prompt, restarts Finder and checks that it works. If it does not, everything is put back.
+set -eu
+cd "$(dirname "$0")"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin; umask 022
+[ "$(id -u)" = 0 ] && [ -n "${SUDO_UID:-}" ] && [ "$SUDO_UID" != 0 ] || { echo "Run this with sudo from your own account."; exit 1; }
+U=$SUDO_UID; NAME=$(id -un "$U"); H=$(dscl . -read "/Users/$NAME" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
+MINE="$H/Library/ScriptingAdditions"; SYS=/Library/ScriptingAdditions/FinderKeys.osax
+TOOL=/Library/PrivilegedHelperTools/local.finderkeys.loader; PLIST=/Library/LaunchDaemons/local.finderkeys.loader.plist
+AGENT="$H/Library/LaunchAgents/local.finderkeys.plist"
+[ "$(stat -f %u /dev/console)" = "$U" ] || { echo "$NAME is not the user at the screen."; exit 1; }
+for f in build/FinderKeys.osax build/FinderKeys.app build/local.finderkeys.loader "$AGENT"; do [ -e "$f" ] || { echo "Missing: $f. Run ./install.sh first."; exit 1; }; done
+others=$(ls -A "$MINE" 2>/dev/null | grep -vxE 'FinderKeys\.osax|\.DS_Store|\.localized' || true)
+[ -z "$others" ] || { echo "Nothing changed. $MINE also holds: $others"; echo "The root service refuses to load while other additions are there."; exit 1; }
+
+restart() {                               # the agent must be off while Finder restarts, so that it loads only once
+  killall -u "$NAME" Finder || true
+  i=0; while [ $i -lt 20 ]; do launchctl bootstrap "gui/$U" "$AGENT" 2>/dev/null && return 0; i=$((i+1)); sleep 0.5; done
+  echo "The agent did not start."; return 1
+}
+remove_root_parts() {
+  launchctl bootout system/local.finderkeys.loader 2>/dev/null || true
+  rm -f "$PLIST" "$TOOL"; rm -rf "$SYS"
+}
+undo() {
+  trap - EXIT
+  echo "Did not work. Putting the earlier setup back; macOS will ask for the password again."
+  launchctl bootout "gui/$U/local.finderkeys" 2>/dev/null || true
+  remove_root_parts
+  sudo -u "$NAME" mkdir -p "$MINE"; sudo -u "$NAME" ditto build/FinderKeys.osax "$MINE/FinderKeys.osax"
+  restart || true
+  exit 1
+}
+trap undo EXIT
+
+launchctl bootout "gui/$U/local.finderkeys" 2>/dev/null || true
+remove_root_parts
+mkdir -p /Library/ScriptingAdditions /Library/PrivilegedHelperTools
+ditto --noextattr --noacl build/FinderKeys.osax "$SYS"
+install -o root -g wheel -m 755 build/local.finderkeys.loader "$TOOL"
+sed "s#<string>UID</string>#<string>$U</string>#" Loader/daemon.plist > "$PLIST"
+chown -R root:wheel "$SYS" "$PLIST"; chmod -R u=rwX,go=rX "$SYS"; chmod 644 "$PLIST"
+codesign --verify --strict "$SYS"; codesign --verify --strict "$TOOL"; plutil -lint -s "$PLIST"
+sudo -u "$NAME" rm -rf "$MINE/FinderKeys.osax" "$H/Applications/FinderKeys.app"
+sudo -u "$NAME" ditto build/FinderKeys.app "$H/Applications/FinderKeys.app"
+launchctl bootstrap system "$PLIST"
+START=$(date '+%Y-%m-%d %H:%M:%S')
+restart
+
+echo "Checking for up to 40 seconds. Do not approve a password window if one appears."
+found() { log show --start "$START" --style compact --info --predicate "$1" | grep -q "$2"; }
+i=0; loaded=
+while [ $i -lt 20 ]; do
+  P=$(pgrep -x -U "$U" Finder || true)
+  if [ -n "$P" ] && found 'subsystem == "local.finderkeys" AND eventMessage BEGINSWITH "module ready"' "Finder\[$P:"; then loaded=1; break; fi
+  i=$((i+1)); sleep 1
+done
+log show --start "$START" --style compact --predicate 'subsystem == "local.finderkeys"' | sed 1d | cut -c1-240
+[ -n "$loaded" ] || { echo "FAIL: the module did not load."; exit 1; }
+if found 'process == "authd" AND eventMessage CONTAINS "OpenScripting.additions.send"' 'authenticated as user'; then echo "FAIL: macOS still asked for the password."; exit 1; fi
+trap - EXIT
+echo "PASS: the module loaded and macOS did not ask for a password."
