@@ -1457,6 +1457,19 @@ static BOOL sessionCanReopen(void) { return FKSession.shared.canReopen; }
 - (void)extend:(NSMenu *)menu;
 @end
 
+/// `p` as one word of a shell command. Whatever the file is called, pasting it neither ends the line nor starts a command.
+static NSString *shellWord(NSString *p) {
+    NSMutableString *coded = [NSMutableString string];
+    BOOL control = NO;
+    for (const unsigned char *c = (const unsigned char *)p.fileSystemRepresentation; *c; c++) {
+        if (*c < 32 || *c == 127) control = YES;
+        if (*c < 32 || *c > 126 || *c == '\'' || *c == '\\') [coded appendFormat:@"\\%03o", *c]; else [coded appendFormat:@"%c", *c];
+    }
+    if (control) return [NSString stringWithFormat:@"$'%@'", coded];
+    NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"([^\\p{L}\\p{N}_./,:@%+=-])" options:0 error:nil];
+    return [r stringByReplacingMatchesInString:p options:0 range:NSMakeRange(0, p.length) withTemplate:@"\\\\$1"];
+}
+
 @implementation FKMenus { NSMenuItem *_dual; }
 + (instancetype)shared { static FKMenus *s; static dispatch_once_t t; dispatch_once(&t, ^{ s = [self new]; }); return s; }
 
@@ -1515,16 +1528,13 @@ static BOOL sessionCanReopen(void) { return FKSession.shared.canReopen; }
         if (u.path) [out addObject:item.tag ? [self path:u.path as:item.tag] : u.path];
     if (!out.count) return NSBeep();
     [b clearContents];
-    [b setString:[out componentsJoinedByString:@"\n"] forType:NSPasteboardTypeString];
+    [b setString:[out componentsJoinedByString:item.tag == 2 ? @" " : @"\n"] forType:NSPasteboardTypeString];     // a line break would run a command in Terminal
 }
 
 - (NSString *)path:(NSString *)p as:(NSInteger)kind {
     NSURL *u = [NSURL fileURLWithPath:p];
     if (kind == 1) return u.absoluteString;
-    if (kind == 2) {
-        NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"([^\\p{L}\\p{N}_./,:@%+=-])" options:0 error:nil];
-        return [r stringByReplacingMatchesInString:p options:0 range:NSMakeRange(0, p.length) withTemplate:@"\\\\$1"];
-    }
+    if (kind == 2) return shellWord(p);
     if (kind == 3) return CFBridgingRelease(CFURLCopyFileSystemPath((__bridge CFURLRef)u, kCFURLHFSPathStyle)) ?: p;
     NSURL *remote = nil, *volume = nil;      // \\server\share\folder for files on a file server
     [u getResourceValue:&remote forKey:NSURLVolumeURLForRemountingKey error:nil];

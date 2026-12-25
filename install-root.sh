@@ -14,6 +14,26 @@ for f in build/FinderKeys.osax build/FinderKeys.app build/local.finderkeys.loade
 others=$(ls -A "$MINE" 2>/dev/null | grep -vxE 'FinderKeys\.osax|\.DS_Store|\.localized' || true)
 [ -z "$others" ] || { echo "Nothing changed. $MINE also holds: $others"; echo "The root service refuses to load while other additions are there."; exit 1; }
 
+# Everything root installs is first copied to a folder only root can open, and checked there. Links are refused, because
+# root would follow them. This does not prove who built the files: they come from this folder, like this script.
+STAGE=$(mktemp -d /private/var/root/finderkeys.XXXXXX)
+trap 'rm -rf "$STAGE"' EXIT
+ditto --noextattr --noacl build/FinderKeys.osax "$STAGE/FinderKeys.osax"
+[ ! -L build/local.finderkeys.loader ] || { echo "Nothing changed. The loader is a link."; exit 1; }
+cp -P build/local.finderkeys.loader "$STAGE/loader"
+cat > "$STAGE/daemon.plist" <<PLIST_END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>local.finderkeys.loader</string>
+<key>ProgramArguments</key><array><string>$TOOL</string><string>$U</string></array>
+<key>MachServices</key><dict><key>local.finderkeys.loader</key><true/></dict>
+</dict></plist>
+PLIST_END
+[ -z "$(find "$STAGE" ! -type f ! -type d)" ] || { echo "Nothing changed. The build holds a link or special file."; exit 1; }
+chown -R root:wheel "$STAGE"; chmod -R u=rwX,go=rX "$STAGE/FinderKeys.osax"
+codesign --verify --strict "$STAGE/FinderKeys.osax"; codesign --verify --strict "$STAGE/loader"; plutil -lint -s "$STAGE/daemon.plist"
+
 restart() {                               # the agent must be off while Finder restarts, so that it loads only once
   killall -u "$NAME" Finder || true
   i=0; while [ $i -lt 20 ]; do launchctl bootstrap "gui/$U" "$AGENT" 2>/dev/null && return 0; i=$((i+1)); sleep 0.5; done
@@ -24,7 +44,7 @@ remove_root_parts() {
   rm -f "$PLIST" "$TOOL"; rm -rf "$SYS"
 }
 undo() {
-  trap - EXIT
+  trap 'rm -rf "$STAGE"' EXIT
   echo "Did not work. Putting the earlier setup back; macOS will ask for the password again."
   launchctl bootout "gui/$U/local.finderkeys" 2>/dev/null || true
   remove_root_parts
@@ -37,11 +57,9 @@ trap undo EXIT
 launchctl bootout "gui/$U/local.finderkeys" 2>/dev/null || true
 remove_root_parts
 mkdir -p /Library/ScriptingAdditions /Library/PrivilegedHelperTools
-ditto --noextattr --noacl build/FinderKeys.osax "$SYS"
-install -o root -g wheel -m 755 build/local.finderkeys.loader "$TOOL"
-sed "s#<string>UID</string>#<string>$U</string>#" Loader/daemon.plist > "$PLIST"
-chown -R root:wheel "$SYS" "$PLIST"; chmod -R u=rwX,go=rX "$SYS"; chmod 644 "$PLIST"
-codesign --verify --strict "$SYS"; codesign --verify --strict "$TOOL"; plutil -lint -s "$PLIST"
+ditto "$STAGE/FinderKeys.osax" "$SYS"
+install -o root -g wheel -m 755 "$STAGE/loader" "$TOOL"
+install -o root -g wheel -m 644 "$STAGE/daemon.plist" "$PLIST"
 sudo -u "$NAME" rm -rf "$MINE/FinderKeys.osax" "$H/Applications/FinderKeys.app"
 sudo -u "$NAME" ditto build/FinderKeys.app "$H/Applications/FinderKeys.app"
 launchctl bootstrap system "$PLIST"
@@ -59,5 +77,5 @@ done
 log show --start "$START" --style compact --predicate 'subsystem == "local.finderkeys"' | sed 1d | cut -c1-240
 [ -n "$loaded" ] || { echo "FAIL: the module did not load."; exit 1; }
 if found 'process == "authd" AND eventMessage CONTAINS "OpenScripting.additions.send"' 'authenticated as user'; then echo "FAIL: macOS still asked for the password."; exit 1; fi
-trap - EXIT
+trap 'rm -rf "$STAGE"' EXIT
 echo "PASS: the module loaded and macOS did not ask for a password."

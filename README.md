@@ -39,6 +39,10 @@ To go back, remove FinderKeys, delete the boot argument with `sudo nvram -d boot
 - `./uninstall.sh` removes everything and restarts Finder.
 - `log show --last 10m --predicate 'subsystem == "local.finderkeys"'` shows what happened.
 
+## Security
+- The root service checks who calls it, that only root can change the module, and that `~/Library/ScriptingAdditions` is empty. A program running as you can still put its own addition in that folder between the check and the load, and so get into Finder without a password prompt. If that matters to you, do not install the root service.
+- `install-root.sh` installs what was built in this folder. It cannot tell whether another program running as you changed the build, so run it right after building.
+
 ## How it works
 - `Module/FinderKeys.m`: the features and the settings tab. Installed as `~/Library/ScriptingAdditions/FinderKeys.osax`.
 - `Sources/`: the agent that loads the module at login and whenever Finder starts. Installed as `~/Applications/FinderKeys.app`, started by `~/Library/LaunchAgents/local.finderkeys.plist`. It stops loading after Finder ends three times within 20 seconds of a load.
